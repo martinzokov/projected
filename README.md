@@ -35,7 +35,7 @@ agent, are in [Getting started](#getting-started).
 ## What you get
 
 - **Agents write only the business.** A feature is a pure decision, a contract and a handler,
-  with tests. HTTP endpoints, validation, OpenAPI 3.1, typed clients, PostgreSQL persistence,
+  with tests. HTTP endpoints, validation, OpenAPI 3.1, typed clients, PostgreSQL or SQLite persistence,
   Kafka/NATS messaging, access control, duplicate-request protection and tracing come from the
   framework, so there is far less code to write, and to review.
 - **The design can't quietly erode.** Layer boundaries are compile errors and `projected check`
@@ -145,6 +145,7 @@ pnpm install && pnpm openapi && pnpm lock && pnpm catalog && pnpm check
 pnpm exec projected agents install          # skills, AGENTS.md and guard hooks for coding agents
 pnpm exec projected new command issue-invoice --aggregate invoice --event InvoiceIssued
 pnpm build && pnpm start                    # http://localhost:3000, in memory; DATABASE_URL for PostgreSQL
+                                            # (--store sqlite at creation: DATABASE_PATH for a SQLite file)
 ```
 
 The generated code compiles, passes `projected check` and has tests from the first command. The
@@ -195,6 +196,7 @@ calling it, and [releasing](docs/releasing.md) for publishing the packages.
 | `@projected/nats` | infrastructure | NATS JetStream transport — the lightweight broker |
 | `@projected/store-memory` | infrastructure | in-memory checkpoints, idempotency, documents; event store or state store per flavour |
 | `@projected/store-postgres` | infrastructure | PostgreSQL checkpoints, idempotency, documents; event store or state store with outbox per flavour; typed queries (Kysely) and migrators for its tables |
+| `@projected/store-sqlite` | infrastructure | The same stores and migrators on a SQLite file (`node:sqlite`, or any Kysely SQLite dialect); notes for Cloudflare D1 |
 | `@projected/auth-better-auth` | infrastructure | better-auth sessions as principals, its routes, OpenAPI security schemes, a migrator for its tables |
 | `@projected/auth-jwt` | infrastructure | bearer JWTs from any OpenID Connect or OAuth issuer (Auth0, Clerk, Cognito, Keycloak, WorkOS, Entra ID) as principals |
 | `@projected/opentelemetry` | infrastructure | the Telemetry port on OpenTelemetry |

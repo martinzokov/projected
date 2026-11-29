@@ -32,7 +32,11 @@ allowBuilds:
   esbuild: true
 `;
 
-const FRAMEWORK = ["application", "auth-better-auth", "domain", "http", "opentelemetry", "runtime", "store-memory", "store-postgres"];
+/** Where a service keeps its data outside tests: PostgreSQL, or a SQLite file next to it. */
+export const STORES = ["postgres", "sqlite"] as const;
+export type Store = (typeof STORES)[number];
+
+const FRAMEWORK = ["application", "auth-better-auth", "domain", "http", "opentelemetry", "runtime", "store-memory"];
 const FRAMEWORK_DEV = ["architecture", "cli", "testing"];
 
 export interface ServiceTemplate {
@@ -40,6 +44,8 @@ export interface ServiceTemplate {
   readonly flavour: Flavour;
   /** The version range of the `@projected/*` packages: `workspace:*` inside the framework's own workspace. */
   readonly framework: string;
+  /** Defaults to `postgres`. */
+  readonly store?: Store;
 }
 
 const store = (flavour: Flavour) =>
@@ -52,6 +58,8 @@ const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 /** Every file of a new service, by path. The first aggregate comes from {@link aggregateFiles}. */
 export function serviceFiles(service: ServiceTemplate): Record<string, string> {
   const { name, flavour } = service;
+  const storeKind = service.store ?? "postgres";
+  const sqlite = storeKind === "sqlite";
   const Name = pascal(name);
   const s = store(flavour);
   const dependencies = (names: readonly string[], extra: readonly (keyof typeof DEPENDENCY_VERSIONS)[]) =>
@@ -79,8 +87,8 @@ export function serviceFiles(service: ServiceTemplate): Record<string, string> {
         mutate: "projected mutate",
         migrate: "projected migrate",
       },
-      dependencies: dependencies(FRAMEWORK, ["@hono/node-server", "@opentelemetry/api", "better-auth", "hono", "pg", "zod"]),
-      devDependencies: dependencies(FRAMEWORK_DEV, ["@stryker-mutator/core", "@types/node", "@types/pg", "typescript", "vitest"]),
+      dependencies: dependencies([...FRAMEWORK, `store-${storeKind}`], ["@hono/node-server", "@opentelemetry/api", "better-auth", "hono", ...(sqlite ? [] : (["pg"] as const)), "zod"]),
+      devDependencies: dependencies(FRAMEWORK_DEV, ["@stryker-mutator/core", "@types/node", ...(sqlite ? [] : (["@types/pg"] as const)), "typescript", "vitest"]),
     }),
     "projected.json": json({
       flavour,
@@ -137,10 +145,14 @@ and announces is in [\`docs/catalog.md\`](docs/catalog.md), generated from the c
 \`\`\`sh
 pnpm install
 pnpm check      # compile, test, and \`projected check\` (boundaries, rules, contract lock, generated files)
-pnpm build && pnpm start   # in memory; DATABASE_URL=postgres://… for PostgreSQL
+${
+      sqlite
+        ? "pnpm build && pnpm start   # in memory; DATABASE_PATH=service.db for a SQLite file"
+        : "pnpm build && pnpm start   # in memory; DATABASE_URL=postgres://… for PostgreSQL"
+    }
 \`\`\`
 
-Against PostgreSQL the service creates its tables at start. In production, make that a deploy
+Against ${sqlite ? "SQLite" : "PostgreSQL"} the service creates its tables at start. In production, make that a deploy
 step: run \`pnpm migrate\` (\`projected migrate\`) before each rollout — or, from a built image
 without development tools, \`node .tsbuild/infrastructure/config/migrate.js\` — and start the
 service with \`MIGRATE_ON_START=false\` so it only checks its tables are current and needs no
@@ -227,6 +239,7 @@ export function compose${Name}(infrastructure: ${Name}Infrastructure) {
   });
 }
 `,
+    ...(sqlite ? sqliteDatabaseFiles(flavour) : {
     "src/infrastructure/config/auth.ts": `import { memoryAdapter } from "better-auth/adapters/memory";
 import { admin, bearer } from "better-auth/plugins";
 import type pg from "pg";
@@ -277,6 +290,7 @@ export function migrations(env: NodeJS.ProcessEnv = process.env) {
   };
 }
 `,
+    }),
     "src/infrastructure/config/migrate.ts": `import { runMigrations } from "@projected/runtime";
 import { migrations } from "./migrations.js";
 
@@ -291,6 +305,7 @@ await close();
 run.lines.forEach((line) => console.log(line));
 process.exitCode = run.ok ? 0 : 1;
 `,
+    ...(sqlite ? { "src/infrastructure/config/environment.ts": sqliteEnvironment(flavour, s) } : {
     "src/infrastructure/config/environment.ts": `import { inMemoryCheckpointStore, inMemoryDocumentStore, inMemoryIdempotencyStore, ${s.memory} } from "@projected/store-memory/${flavour}";
 import { fromPool, postgresReadiness, postgresStores } from "@projected/store-postgres/${flavour}";
 import { prepareSchema } from "@projected/runtime";
@@ -338,6 +353,7 @@ export async function environment(clock: Clock, env: NodeJS.ProcessEnv = process
   };
 }
 `,
+    }),
     "src/infrastructure/config/web.ts": `import { serve } from "@hono/node-server";
 import type { Logger } from "@projected/application";
 import { CORS_HEADERS, HEADERS, payloadTooLarge, type FetchHandler } from "@projected/http";
@@ -839,4 +855,121 @@ export function httpTest(kind: "command" | "query", type: string, service: strin
 
   expect(response).toEqual({ status: 200, body: { status: "ok", value: {} } });
 });`;
+}
+
+/** A new service's auth and migrations modules when it keeps its data in a SQLite file. */
+function sqliteDatabaseFiles(flavour: Flavour): Record<string, string> {
+  return {
+    "src/infrastructure/config/auth.ts": `import type { SqliteClient } from "@projected/store-sqlite/${flavour}";
+import { memoryAdapter } from "better-auth/adapters/memory";
+import { admin, bearer } from "better-auth/plugins";
+import { corsOrigins } from "./web.js";
+
+/**
+ * better-auth's options, in one place: the service creates better-auth with them, and its
+ * migrator plans with them, since the plugins decide the columns. Without a database, accounts
+ * live in memory. better-auth shares projected's client, so its queries queue on the same one
+ * connection as the stores' and never run inside their transactions.
+ */
+export function authOptions(env: NodeJS.ProcessEnv, db?: SqliteClient) {
+  return {
+    baseURL: env.PUBLIC_URL ?? \`http://localhost:\${env.PORT ?? 3000}\`,
+    secret: env.AUTH_SECRET ?? "development-only-secret-change-me-0000000000",
+    database: db === undefined ? memoryAdapter({ user: [], session: [], account: [], verification: [] }) : { db, type: "sqlite" as const },
+    // Sign-in from another origin is refused unless CORS lets that origin call the service at all.
+    trustedOrigins: corsOrigins(env),
+    emailAndPassword: { enabled: true },
+    plugins: [bearer(), admin()],
+  };
+}
+`,
+    "src/infrastructure/config/migrations.ts": `import { betterAuthMigrator } from "@projected/auth-better-auth";
+import { fromDatabase, sqliteMigrator, type SqliteClient } from "@projected/store-sqlite/${flavour}";
+import { getMigrations } from "better-auth/db/migration";
+import { DatabaseSync } from "node:sqlite";
+import type { SchemaMigrator } from "@projected/application/${flavour}";
+import { authOptions } from "./auth.js";
+
+/**
+ * Every set of tables the service keeps in SQLite, in the order they are created: projected's,
+ * then better-auth's. The service applies or checks them at start (see environment.ts), and
+ * \`projected migrate\` applies them as a deploy step. An adapter with tables of its own adds a
+ * \`schemaMigrator(...)\` here.
+ */
+export function migrators(db: SqliteClient, env: NodeJS.ProcessEnv): SchemaMigrator[] {
+  return [sqliteMigrator(db), betterAuthMigrator(() => getMigrations(authOptions(env, db)))];
+}
+
+/**
+ * The service's SQLite file. Open it once per process: the client serializes the process's
+ * queries on its one connection. WAL lets other processes (a deploy's \`projected migrate\`, a
+ * second instance on the same disk) read while one writes.
+ */
+export function openDatabase(path: string): SqliteClient {
+  const database = new DatabaseSync(path);
+  database.exec("PRAGMA journal_mode = WAL");
+  return fromDatabase(database);
+}
+
+/** What \`projected migrate\` runs: the migrators over DATABASE_PATH, and none without it. */
+export function migrations(env: NodeJS.ProcessEnv = process.env) {
+  const db = env.DATABASE_PATH === undefined ? undefined : openDatabase(env.DATABASE_PATH);
+  return {
+    migrators: db === undefined ? [] : migrators(db, env),
+    close: async () => {
+      await db?.destroy();
+    },
+  };
+}
+`,
+  };
+}
+
+/** A new service's environment module when it keeps its data in a SQLite file. */
+function sqliteEnvironment(flavour: Flavour, s: ReturnType<typeof store>): string {
+  return `import { inMemoryCheckpointStore, inMemoryDocumentStore, inMemoryIdempotencyStore, ${s.memory} } from "@projected/store-memory/${flavour}";
+import { sqliteReadiness, sqliteStores } from "@projected/store-sqlite/${flavour}";
+import { prepareSchema } from "@projected/runtime";
+import { betterAuth } from "better-auth";
+import type { Clock } from "@projected/application/${flavour}";
+import { authOptions } from "./auth.js";
+import { migrators, openDatabase } from "./migrations.js";
+
+/**
+ * Picks real infrastructure from the environment, and in-memory stand-ins otherwise, so the
+ * service runs with \`pnpm start\` alone and against a SQLite file when configured:
+ *
+ *   DATABASE_PATH     SQLite file for ${flavour === "event-sourced" ? "events" : "state and its outbox"}, checkpoints, idempotency, read models and better-auth
+ *   AUTH_SECRET       better-auth's secret (required outside development)
+ *   MIGRATE_ON_START  "false" where \`projected migrate\` runs before each rollout: the service
+ *                     then only checks that its tables are current, and refuses to start if not
+ */
+export async function environment(clock: Clock, env: NodeJS.ProcessEnv = process.env) {
+  const db = env.DATABASE_PATH === undefined ? undefined : openDatabase(env.DATABASE_PATH);
+  if (db !== undefined) {
+    // Before anything uses them: better-auth checks its tables when it is created.
+    const schema = await prepareSchema(migrators(db, env), { apply: env.MIGRATE_ON_START !== "false" });
+    if (schema.isErr()) throw schema.error;
+  }
+  const stores =
+    db === undefined
+      ? {
+          ${s.name}: ${s.memory}({ clock }),
+          checkpoints: inMemoryCheckpointStore(),
+          idempotency: inMemoryIdempotencyStore({ clock }),
+          documents: inMemoryDocumentStore(),
+        }
+      : sqliteStores(db);
+
+  return {
+    ...stores,
+    auth: betterAuth(authOptions(env, db)),
+    // Not ready while the database cannot answer.
+    readiness: db === undefined ? [] : [sqliteReadiness(db)],
+    close: async () => {
+      await db?.destroy();
+    },
+  };
+}
+`;
 }

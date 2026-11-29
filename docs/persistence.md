@@ -1,20 +1,20 @@
 # Persistence
 
 A projected service stores four kinds of data, and snapshots when event-sourced. Each is a port in `@projected/application`, each
-has an in-memory and a PostgreSQL adapter, and each has a conformance suite in
+has an in-memory, a PostgreSQL and a SQLite adapter, and each has a conformance suite in
 `@projected/testing` that any new adapter must pass. Aggregates are stored by the project's
 flavour: an `EventStore` when event-sourced, a `StateStore` (with an outbox) when state-based;
 both come from the flavour's entry points (`@projected/<package>/event-sourced` or
 `/state-based`). The other three ports are shared.
 
-| Port | Holds | Conformance suite | Memory | PostgreSQL |
-|---|---|---|---|---|
-| `EventStore` (event-sourced) | events: per-aggregate streams plus a global log | `eventStoreConformance` | `inMemoryEventStore` | `postgresEventStore` |
-| `SnapshotStore` (event-sourced) | the latest snapshot of each long stream, for aggregates that opt in | `snapshotStoreConformance` | `inMemorySnapshotStore` | `postgresSnapshotStore` |
-| `StateStore` (state-based) | each aggregate's current state, plus an outbox of the events its saves emit | `stateStoreConformance` | `inMemoryStateStore` | `postgresStateStore` |
-| `CheckpointStore` | how far each event handler has read | `checkpointStoreConformance` | `inMemoryCheckpointStore` | `postgresCheckpointStore` |
-| `IdempotencyStore` | outcomes of commands sent with an idempotency key | `idempotencyStoreConformance` | `inMemoryIdempotencyStore` | `postgresIdempotencyStore` |
-| `DocumentStore` | JSON documents for read models | `documentStoreConformance` | `inMemoryDocumentStore` | `postgresDocumentStore` |
+| Port | Holds | Conformance suite | Memory | PostgreSQL | SQLite |
+|---|---|---|---|---|---|
+| `EventStore` (event-sourced) | events: per-aggregate streams plus a global log | `eventStoreConformance` | `inMemoryEventStore` | `postgresEventStore` | `sqliteEventStore` |
+| `SnapshotStore` (event-sourced) | the latest snapshot of each long stream, for aggregates that opt in | `snapshotStoreConformance` | `inMemorySnapshotStore` | `postgresSnapshotStore` | `sqliteSnapshotStore` |
+| `StateStore` (state-based) | each aggregate's current state, plus an outbox of the events its saves emit | `stateStoreConformance` | `inMemoryStateStore` | `postgresStateStore` | `sqliteStateStore` |
+| `CheckpointStore` | how far each event handler has read | `checkpointStoreConformance` | `inMemoryCheckpointStore` | `postgresCheckpointStore` | `sqliteCheckpointStore` |
+| `IdempotencyStore` | outcomes of commands sent with an idempotency key | `idempotencyStoreConformance` | `inMemoryIdempotencyStore` | `postgresIdempotencyStore` | `sqliteIdempotencyStore` |
+| `DocumentStore` | JSON documents for read models | `documentStoreConformance` | `inMemoryDocumentStore` | `postgresDocumentStore` | `sqliteDocumentStore` |
 
 Use cases never see an adapter. They depend on the ports (or on their own ports, such as
 `StudentDirectory`, implemented by an adapter that uses a `DocumentStore`), and the composition
@@ -28,6 +28,19 @@ const db = fromPool(new pg.Pool({ connectionString: process.env.DATABASE_URL }))
 const schema = await prepareSchema([postgresMigrator(db)]); // or `projected migrate` before the rollout
 if (schema.isErr()) throw schema.error;
 const { eventStore, snapshots, checkpoints, idempotency, documents } = postgresStores(db); // stateStore when state-based
+```
+
+SQLite is the same shape, with a file instead of a server (`projected new service … --store sqlite`
+scaffolds it):
+
+```ts
+import { DatabaseSync } from "node:sqlite";
+import { fromDatabase, sqliteMigrator, sqliteStores } from "@projected/store-sqlite/event-sourced"; // or /state-based
+
+const db = fromDatabase(new DatabaseSync(process.env.DATABASE_PATH)); // one client per process
+const schema = await prepareSchema([sqliteMigrator(db)]);
+if (schema.isErr()) throw schema.error;
+const { eventStore, snapshots, checkpoints, idempotency, documents } = sqliteStores(db);
 ```
 
 When the tables are created and upgraded — at start, or as a deploy step with `projected
@@ -161,6 +174,32 @@ mismatch is a `DependencyFailure`, not a crash.
   parameterised — covers what a query builder cannot say: advisory locks and JSONB operators.
   Migrations use Kysely's schema builder. `fromPool` connects through node-postgres; `fromDialect`
   takes any other Kysely dialect (a serverless driver, PGlite).
+
+## How the SQLite adapter meets them
+
+`@projected/store-sqlite` passes the same conformance suites with the same guarantees; its
+[README](../typescript/packages/store-sqlite/README.md) has the details, the differences and the
+notes for Cloudflare D1.
+
+- **One writer at a time.** SQLite allows a single write transaction per database file. Every
+  transaction that writes begins `IMMEDIATE`, taking the file's write lock before it reads, so
+  it replaces both `FOR UPDATE` and the advisory locks: an append or save reads the version, checks
+  it and writes its rows with no other writer in between, from this process or any other on the
+  file. Within a process, the Kysely client runs one query at a time on its one connection.
+- **Global order** follows: positions are `INTEGER PRIMARY KEY AUTOINCREMENT`, allocated inside
+  the write lock, and the transaction that allocated them commits before the next writer can
+  allocate any, so they become visible in order. `AUTOINCREMENT` also keeps pruned outbox
+  positions from being reused.
+- **Idempotency** is the same single `INSERT … ON CONFLICT … DO UPDATE … WHERE expired` statement,
+  with the time from the database (`strftime`).
+- **Documents** are JSON text; `find` compares each field's JSON (`data -> field = json(?)`).
+  There is no GIN equivalent: a hot filter wants an expression index of its own.
+- **No schema option.** The database file is the namespace. Migrations use the same tracks,
+  applied in one `IMMEDIATE` transaction (SQLite's DDL is transactional).
+- **Types.** Times are ISO-8601 UTC text, JSON is text, integers are 64-bit read as JS numbers
+  (exact to 2^53, where Postgres hands back `bigint` as strings).
+- **Errors**: a busy file past its timeout (5 s by default), a closed database or a missing
+  table become `DependencyUnavailable`, as for Postgres.
 
 ## Adding a store
 

@@ -13,7 +13,7 @@ import {
   newQuery,
   newService,
 } from "@projected/cli";
-import { files, inService, projected, read, removeScratch, service, tsc, vitest, type Flavour } from "./service.js";
+import { files, inService, inServiceWith, projected, read, removeScratch, service, tsc, vitest, type Flavour } from "./service.js";
 
 const workspace = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
@@ -70,6 +70,49 @@ describe("a new service", () => {
     },
     240_000,
   );
+
+  it.each<Flavour>(["event-sourced", "state-based"])(
+    "on SQLite compiles, passes projected check and its tests, and migrates a database file (%s)",
+    async (flavour) => {
+      const root = service(flavour, "invoice", "sqlite");
+      expect(newCommand(loadProject(root), "issue-invoice", { aggregate: "invoice", event: "InvoiceIssued" }).ok).toBe(true);
+      const manifest = JSON.parse(read(root, "package.json")) as { dependencies: Record<string, string> };
+
+      const compiled = await inService(root, tsc, "-b");
+      for (const step of [["openapi"], ["contracts", "--update"], ["docs"]]) await inService(root, projected, ...step);
+      const check = await inService(root, projected, "check", "--strict");
+      const tests = await inService(root, vitest, "run", "--config", "vitest.config.ts");
+      const database = join(root, "billing.db");
+      const migrate = join(root, ".tsbuild", "infrastructure", "config", "migrate.js");
+      const env = { DATABASE_PATH: database };
+      const first = await inServiceWith(env, root, migrate);
+      const again = await inServiceWith(env, root, migrate, "--check");
+
+      expect(Object.keys(manifest.dependencies)).toEqual(expect.arrayContaining(["@projected/store-sqlite"]));
+      expect(Object.keys(manifest.dependencies)).not.toEqual(expect.arrayContaining(["@projected/store-postgres", "pg"]));
+      expect(compiled).toEqual({ code: 0, output: "" });
+      expect(check).toMatchObject({ code: 0 });
+      expect(tests).toMatchObject({ code: 0 });
+      expect(first).toMatchObject({ code: 0 });
+      expect(first.output).toMatch(/core@1/);
+      expect(again).toMatchObject({ code: 0 });
+      expect(existsSync(database)).toBe(true);
+    },
+    240_000,
+  );
+
+  it("will not be created on a store projected has no adapter for", () => {
+    const parent = mkdtempSync(join(tmpdir(), "projected-new-"));
+    try {
+      const result = newService(parent, "billing", { flavour: "state-based", aggregate: "invoice", store: "mysql" });
+
+      expect(result.ok).toBe(false);
+      expect(result.lines.join("\n")).toMatch(/--store postgres \| sqlite/);
+      expect(existsSync(join(parent, "billing"))).toBe(false);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
 
   it("is a pnpm workspace of its own, allowing esbuild's install script, unless it is inside one", () => {
     const outside = mkdtempSync(join(tmpdir(), "projected-new-"));

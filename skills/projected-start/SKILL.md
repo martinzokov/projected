@@ -59,6 +59,10 @@ From the directory the service should live in:
 npx --yes @projected/cli@latest new service <name> --flavour <state-based|event-sourced> --aggregate <aggregate>
 ```
 
+The service stores its data in PostgreSQL (`DATABASE_URL`) unless the user wants no database
+server: then add `--store sqlite`, and it keeps everything in one SQLite file (`DATABASE_PATH`).
+Both run in memory until the variable is set.
+
 The CLI refuses names its rules would reject, and writes nothing when it does. Its message says
 what to change: read it, fix the name, and run the command again.
 

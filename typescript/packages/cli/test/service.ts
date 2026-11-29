@@ -27,12 +27,12 @@ export const removeScratch = () => services.splice(0).forEach((dir) => rmSync(di
 export type Flavour = "event-sourced" | "state-based";
 
 /** A new service in the workspace, with the framework and its other dependencies linked as `pnpm install` would. */
-export function service(flavour: Flavour, aggregate = "invoice"): string {
+export function service(flavour: Flavour, aggregate = "invoice", store: "postgres" | "sqlite" = "postgres"): string {
   mkdirSync(scratch, { recursive: true });
   const parent = mkdtempSync(join(scratch, "service-"));
   services.push(parent);
   const root = join(parent, "billing");
-  const created = newService(parent, "billing", { flavour, aggregate });
+  const created = newService(parent, "billing", { flavour, aggregate, store });
   if (!created.ok) throw new Error(created.lines.join("\n"));
   mkdirSync(join(root, "node_modules", "@projected"), { recursive: true });
   for (const name of readdirSync(join(workspace, "packages"))) {
@@ -62,11 +62,15 @@ export function files(root: string, dir = root): Record<string, string> {
 export const read = (root: string, file: string) => readFileSync(join(root, file), "utf8");
 
 /** Run a tool in the generated service as its developer would, outside this test runner. */
-export async function inService(root: string, script: string, ...args: string[]): Promise<{ code: number; output: string }> {
+export const inService = (root: string, script: string, ...args: string[]) => inServiceWith({}, root, script, ...args);
+
+/** {@link inService}, with variables of its own in the environment. */
+export async function inServiceWith(extra: Record<string, string>, root: string, script: string, ...args: string[]): Promise<{ code: number; output: string }> {
   // Plain output, whatever the runner's terminal: CI forces colour, which splits up the summary.
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("VITEST") && key !== "FORCE_COLOR")),
     NO_COLOR: "1",
+    ...extra,
   };
   try {
     const { stdout, stderr } = await exec(process.execPath, [script, ...args], { cwd: root, env, maxBuffer: 16 * 1024 * 1024 });

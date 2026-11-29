@@ -36,6 +36,8 @@ import {
   portModule,
   queryUseCase,
   serviceFiles,
+  STORES,
+  type Store,
 } from "./templates.js";
 
 /** A generator stopping before it writes anything, with the reason for whoever ran it. */
@@ -529,8 +531,12 @@ function insidePnpmWorkspace(target: string): boolean {
   return false;
 }
 
-/** `projected new service <directory> --flavour <flavour> --aggregate <name>`. */
-export function newService(cwd: string, directory: string | undefined, options: { flavour?: string | undefined; aggregate?: string | undefined }): CommandResult {
+/** `projected new service <directory> --flavour <flavour> --aggregate <name> [--store postgres|sqlite]`. */
+export function newService(
+  cwd: string,
+  directory: string | undefined,
+  options: { flavour?: string | undefined; aggregate?: string | undefined; store?: string | undefined },
+): CommandResult {
   const refuse = (message: string): CommandResult => ({ ok: false, lines: [`new: ${message} — nothing was written`] });
   if (directory === undefined) return refuse("name the service's directory: projected new service <directory> --flavour <flavour> --aggregate <name>");
   const target = resolve(cwd, directory);
@@ -544,13 +550,20 @@ export function newService(cwd: string, directory: string | undefined, options: 
         "current state with an outbox of events. It is fixed once the service exists.",
     );
   }
+  const store = (options.store ?? "postgres") as Store;
+  if (!STORES.includes(store)) {
+    return refuse(
+      `choose the store with --store ${STORES.join(" | ")}: postgres for a database server, sqlite for one file next to the service. ` +
+        "Both keep the same guarantees; it defaults to postgres.",
+    );
+  }
   if (options.aggregate === undefined) return refuse("name the service's first aggregate with --aggregate <name>, e.g. invoice");
   const aggregateCheck = checkAggregateName(options.aggregate);
   if (!aggregateCheck.ok) return refuse(aggregateCheck.message);
   if (existsSync(target) && readdirSync(target).length > 0) return refuse(`${directory} exists and is not empty`);
 
   const files = {
-    ...serviceFiles({ name, flavour, framework: frameworkRange(target) }),
+    ...serviceFiles({ name, flavour, store, framework: frameworkRange(target) }),
     ...aggregateFiles({ flavour, name: options.aggregate }, kebab(options.aggregate)),
     ...(insidePnpmWorkspace(target) ? {} : { "pnpm-workspace.yaml": PNPM_WORKSPACE }),
   };
@@ -561,7 +574,7 @@ export function newService(cwd: string, directory: string | undefined, options: 
   return {
     ok: true,
     lines: [
-      `new: created ${name} (${flavour}) in ${relative(cwd, target) || "."}, with the ${options.aggregate} aggregate`,
+      `new: created ${name} (${flavour}, ${store}) in ${relative(cwd, target) || "."}, with the ${options.aggregate} aggregate`,
       `next: cd ${relative(cwd, target) || "."} && pnpm install && pnpm openapi && pnpm lock && pnpm catalog && pnpm check`,
       `      then set it up for coding agents (projected agents install) and grow it: projected new command <type> --aggregate ${options.aggregate} --event <Event>`,
     ],

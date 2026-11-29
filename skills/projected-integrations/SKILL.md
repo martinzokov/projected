@@ -15,7 +15,7 @@ on both sides (see "Results at the boundary" below).
 
 | Need | Port | Adapter |
 |---|---|---|
-| store aggregates, checkpoints, idempotency | your flavour's `EventStore` or `StateStore`, `CheckpointStore`, `IdempotencyStore` (framework) | `@projected/store-postgres`, `@projected/store-memory` |
+| store aggregates, checkpoints, idempotency | your flavour's `EventStore` or `StateStore`, `CheckpointStore`, `IdempotencyStore` (framework) | `@projected/store-postgres`, `@projected/store-sqlite`, `@projected/store-memory` |
 | store read models | your own (`StudentDirectory`) over a `DocumentStore` | your adapter in `adapter/driven/<name>` |
 | current time / ids | `Clock`, `IdGenerator` (framework) | `@projected/runtime`, `@projected/testing` |
 | tracing | `Telemetry` (framework) | `@projected/opentelemetry` |

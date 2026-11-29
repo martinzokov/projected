@@ -1,0 +1,49 @@
+{
+  "name": "@projected/store-sqlite",
+  "version": "0.1.1",
+  "description": "SQLite adapters for projected's storage ports: event store or state store with outbox, checkpoints, idempotency and documents.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/martinzokov/projected.git",
+    "directory": "typescript/packages/store-sqlite"
+  },
+  "homepage": "https://github.com/martinzokov/projected#readme",
+  "bugs": "https://github.com/martinzokov/projected/issues",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./event-sourced": {
+      "types": "./dist/event-sourced/index.d.ts",
+      "default": "./dist/event-sourced/index.js"
+    },
+    "./state-based": {
+      "types": "./dist/state-based/index.d.ts",
+      "default": "./dist/state-based/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md"
+  ],
+  "dependencies": {
+    "@projected/application": "workspace:*",
+    "better-result": "^3.0.1",
+    "kysely": "^0.29.7",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@projected/testing": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

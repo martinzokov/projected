@@ -23,7 +23,7 @@ the project:
 | `state-based` | stored as their current state | the next state, optionally with events | `@projected/<package>/state-based` |
 
 Each flavour entry point (`@projected/domain/…`, `@projected/application/…`,
-`@projected/store-memory/…`, `@projected/store-postgres/…`, `@projected/testing/…`) re-exports
+`@projected/store-memory/…`, `@projected/store-postgres/…`, `@projected/store-sqlite/…`, `@projected/testing/…`) re-exports
 everything shared, so each layer needs one import. The other flavour's entry points are rejected
 by `projected check`.
 
@@ -179,7 +179,7 @@ runs its own copy of the rules, so local config edits do not make it pass anyway
 
 | Command | Does |
 |---|---|
-| `projected new service <dir> --flavour <f> --aggregate <name>` | a new service with its first aggregate; the flavour is fixed from then on |
+| `projected new service <dir> --flavour <f> --aggregate <name> [--store postgres\|sqlite]` | a new service with its first aggregate; the flavour is fixed from then on, the store defaults to PostgreSQL |
 | `projected new aggregate <name>` | an aggregate and the property test its flavour requires |
 | `projected new command <type> --aggregate <name> --event <Event>` | contract, use case, stub decision, event, tests and wiring |
 | `projected new query <type> --aggregate <name>` / `--port <Port>` | contract, use case, HTTP test and wiring |

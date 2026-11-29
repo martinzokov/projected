@@ -16,9 +16,10 @@ const USAGE = `projected — keep a projected app honest
 Usage: projected <command> [--root <dir>] [options]
 
 Commands:
-  new service <dir> --flavour event-sourced|state-based --aggregate <name>
+  new service <dir> --flavour event-sourced|state-based --aggregate <name> [--store postgres|sqlite]
                         a new service: layers, composition root, server, tests, and its
-                        first aggregate. The flavour is fixed from then on.
+                        first aggregate. The flavour is fixed from then on; the store
+                        (PostgreSQL by default, or a SQLite file) can be swapped later.
   new aggregate <name>  an aggregate, with the property test its flavour requires
   new command <type> --aggregate <name> --event <Event>
                         a contract, its use case, a stub decision recording the event,
@@ -102,6 +103,7 @@ export async function run(argv: readonly string[], print: (line: string) => void
         "accept-breaking": { type: "boolean", default: false },
         strict: { type: "boolean", default: false },
         flavour: { type: "string" },
+        store: { type: "string" },
         aggregate: { type: "string" },
         event: { type: "string" },
         port: { type: "string" },
@@ -149,7 +151,7 @@ export async function run(argv: readonly string[], print: (line: string) => void
     return finish(await conformance({ url: values.url, ...(values.suite === undefined ? {} : { suites: values.suite }), tokens }));
   }
   if (command === "new" && subcommand === "service") {
-    return finish(newService(values.root, target, { flavour: values.flavour, aggregate: values.aggregate }));
+    return finish(newService(values.root, target, { flavour: values.flavour, aggregate: values.aggregate, store: values.store }));
   }
 
   let project;
